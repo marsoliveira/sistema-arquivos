@@ -24,15 +24,19 @@
 
 unsigned int tamanhoBloco = 0;
 unsigned int totalBlocos = 0;
+int descritoresAbertos = 0;
 
 Disk *discoMontado = NULL;
 
 static FSInfo myFSInfo;
 
-//Funcao para verificacao se o sistema de arquivos está ocioso, ou seja,
-//se nao ha quisquer descritores de arquivos em uso atualmente. Retorna
-//um positivo se ocioso ou, caso contrario, 0.
-int myFSIsIdle (Disk *d) {
+// Funcao para verificacao se o sistema de arquivos está ocioso, ou seja,
+// se nao ha quisquer descritores de arquivos em uso atualmente. Retorna
+// um positivo se ocioso ou, caso contrario, 0.
+int myFSIsIdle(Disk *d)
+{
+	if (descritoresAbertos == 0)
+		return 1;
 	return 0;
 }
 
