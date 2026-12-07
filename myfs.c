@@ -10,6 +10,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "myfs.h"
 #include "vfs.h"
 #include "inode.h"
@@ -19,6 +20,7 @@
 //...
 //...
 #define MYFS_ID 1
+#define MYFS_MAGIC 0x4D594653
 
 static FSInfo myFSInfo;
 
@@ -29,20 +31,104 @@ int myFSIsIdle (Disk *d) {
 	return 0;
 }
 
-//Funcao para formatacao de um disco com o novo sistema de arquivos
-//com tamanho de blocos igual a blockSize. Retorna o numero total de
-//blocos disponiveis no disco, se formatado com sucesso. Caso contrario,
-//retorna -1.
-int myFSFormat (Disk *d, unsigned int blockSize) {
+// Funcao para formatacao de um disco com o novo sistema de arquivos
+// com tamanho de blocos igual a blockSize. Retorna o numero total de
+// blocos disponiveis no disco, se formatado com sucesso. Caso contrario,
+// retorna -1.
+int myFSFormat(Disk *d, unsigned int blockSize)
+{
+	if (!d || blockSize == 0 || blockSize % DISK_SECTORDATASIZE != 0)
+	{
+		return -1;
+	}
+
+	unsigned long totalSetores = diskGetNumSectors(d);
+	unsigned int setoresInodes = totalSetores / 32;
+
+	if (setoresInodes < 1)
+	{
+		setoresInodes = 1;
+	}
+
+	unsigned int numInodes = setoresInodes * inodeNumInodesPerSector();
+	unsigned int setoresPorBloco = blockSize / DISK_SECTORDATASIZE;
+	unsigned long maxBlocos = totalSetores / setoresPorBloco;
+	unsigned int setoresMapa = (maxBlocos + DISK_SECTORDATASIZE - 1) / DISK_SECTORDATASIZE;
+	unsigned int inicioMapa = inodeAreaBeginSector() + setoresInodes;
+	unsigned int inicioDados = inicioMapa + setoresMapa;
+
+	if (inicioDados + setoresPorBloco > totalSetores)
+	{
+		return -1;
+	}
+
+	unsigned int totalBlocos = (totalSetores - inicioDados) / setoresPorBloco;
+	unsigned char setor[DISK_SECTORDATASIZE];
+
+	memset(setor, 0, sizeof(setor));
+	unsigned int superbloco[8] = {MYFS_MAGIC, blockSize, totalBlocos, numInodes, setoresInodes, inicioMapa, setoresMapa, inicioDados};
+
+	for (int a = 0; a < 8; a++)
+	{
+		ul2char(superbloco[a], &setor[a * sizeof(unsigned int)]);
+	}
+
+	if (diskWriteSector(d, 0, setor) < 0)
+	{
+		return -1;
+	}
+
+	for (unsigned int n = 1; n <= numInodes; n++)
+	{
+		Inode *inode = inodeCreate(n, d);
+
+		if (!inode)
+		{
+			return -1;
+		}
+		free(inode);
+	}
+
+	memset(setor, 0, sizeof(setor));
+
+	for (unsigned int s = 0; s < setoresMapa; s++)
+	{
+		if (diskWriteSector(d, inicioMapa + s, setor) < 0)
+		{
+			return -1;
+		}
+	}
+
+	Inode *raiz = inodeCreate(1, d);
+
+	if (!raiz)
+	{
+		return -1;
+	}
+
+	inodeSetFileType(raiz, FILETYPE_DIR);
+	inodeSetFileSize(raiz, 0);
+	inodeSetRefCount(raiz, 1);
+
+	int resultado = inodeSave(raiz);
+
+	free(raiz);
+
+	if (resultado < 0)
+	{
 	return -1;
 }
 
-//Funcao para montagem/desmontagem do sistema de arquivos, se possível.
-//Na montagem (x=1) e' a chance de se fazer inicializacoes, como carregar
-//o superbloco na memoria. Na desmontagem (x=0), quaisquer dados pendentes
-//de gravacao devem ser persistidos no disco. Retorna um positivo se a
-//montagem ou desmontagem foi bem sucedida ou, caso contrario, 0.
-int myFSxMount (Disk *d, int x) {
+	return totalBlocos;
+}
+
+// Funcao para montagem/desmontagem do sistema de arquivos, se possível.
+// Na montagem (x=1) e' a chance de se fazer inicializacoes, como carregar
+// o superbloco na memoria. Na desmontagem (x=0), quaisquer dados pendentes
+// de gravacao devem ser persistidos no disco. Retorna um positivo se a
+// montagem ou desmontagem foi bem sucedida ou, caso contrario, 0.
+int myFSxMount(Disk *d, int x)
+{
 	return 0;
 }
 
