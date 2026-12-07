@@ -18,7 +18,9 @@
 //Declaracoes globais
 //...
 //...
+#define MYFS_ID 1
 
+static FSInfo myFSInfo;
 
 //Funcao para verificacao se o sistema de arquivos está ocioso, ou seja,
 //se nao ha quisquer descritores de arquivos em uso atualmente. Retorna
@@ -124,5 +126,20 @@ int myFSCloseDir (int fd) {
 //o sistema de arquivos tenha sido registrado com sucesso.
 //Caso contrario, retorna -1
 int installMyFS (void) {
-	return -1;
+	myFSInfo.fsid       = MYFS_ID;
+    myFSInfo.fsname     = "MyFS";
+    myFSInfo.isidleFn   = myFSIsIdle;
+    myFSInfo.formatFn   = myFSFormat;
+    myFSInfo.xMountFn   = myFSxMount;
+    myFSInfo.openFn     = myFSOpen;
+    myFSInfo.readFn     = myFSRead;
+    myFSInfo.writeFn    = myFSWrite;
+    myFSInfo.closeFn    = myFSClose;
+    myFSInfo.opendirFn  = myFSOpenDir;
+    myFSInfo.readdirFn  = myFSReadDir;
+    myFSInfo.linkFn     = myFSLink;
+    myFSInfo.unlinkFn   = myFSUnlink;
+    myFSInfo.closedirFn = myFSCloseDir;
+
+    return vfsRegisterFS(&myFSInfo);
 }
