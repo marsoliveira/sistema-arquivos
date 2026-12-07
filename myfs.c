@@ -22,6 +22,11 @@
 #define MYFS_ID 1
 #define MYFS_MAGIC 0x4D594653
 
+unsigned int tamanhoBloco = 0;
+unsigned int totalBlocos = 0;
+
+Disk *discoMontado = NULL;
+
 static FSInfo myFSInfo;
 
 //Funcao para verificacao se o sistema de arquivos está ocioso, ou seja,
@@ -129,14 +134,49 @@ int myFSFormat(Disk *d, unsigned int blockSize)
 // montagem ou desmontagem foi bem sucedida ou, caso contrario, 0.
 int myFSxMount(Disk *d, int x)
 {
+	unsigned char setor[DISK_SECTORDATASIZE];
+
+	if (x == 1)
+	{
+		if (d == NULL)
+		{
+			return 0;
+		}
+
+		if (discoMontado != NULL)
+		{
+			return 0;
+		}
+
+		if (diskReadSector(d, 0, setor) < 0)
+		{
+			return 0;
+		}
+
+		char2ul(&setor[0], &tamanhoBloco);
+		char2ul(&setor[4], &totalBlocos);
+
+		discoMontado = d;
+		return 1;
+	}
+	else
+	{
+		if (d == NULL || d != discoMontado)
+{
 	return 0;
 }
 
-//Funcao para abertura de um arquivo, a partir do caminho especificado
-//em path, no disco montado especificado em d, no modo Read/Write,
-//criando o arquivo se nao existir. Retorna um descritor de arquivo,
-//em caso de sucesso. Retorna -1, caso contrario.
-int myFSOpen (Disk *d, const char *path) {
+		discoMontado = NULL;
+		return 1;
+	}
+}
+
+// Funcao para abertura de um arquivo, a partir do caminho especificado
+// em path, no disco montado especificado em d, no modo Read/Write,
+// criando o arquivo se nao existir. Retorna um descritor de arquivo,
+// em caso de sucesso. Retorna -1, caso contrario.
+int myFSOpen(Disk *d, const char *path)
+{
 	return -1;
 }
 	
