@@ -157,8 +157,14 @@ int myFSxMount(Disk *d, int x)
 			return 0;
 		}
 
-		char2ul(&setor[0], &tamanhoBloco);
-		char2ul(&setor[4], &totalBlocos);
+		unsigned int magic;
+char2ul(&setor[0], &magic);      
+if (magic != MYFS_MAGIC)         
+{
+    return 0;                   
+}
+char2ul(&setor[4], &tamanhoBloco);
+char2ul(&setor[8], &totalBlocos);
 
 		discoMontado = d;
 		return 1;
