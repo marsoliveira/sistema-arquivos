@@ -166,6 +166,13 @@ if (magic != MYFS_MAGIC)
 char2ul(&setor[4], &tamanhoBloco);
 char2ul(&setor[8], &totalBlocos);
 
+if (tamanhoBloco < DISK_SECTORDATASIZE ||
+    tamanhoBloco % DISK_SECTORDATASIZE != 0 ||
+    totalBlocos == 0)
+{
+    return 0;
+}
+
 		discoMontado = d;
 		return 1;
 	}
