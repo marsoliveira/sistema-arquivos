@@ -108,6 +108,18 @@ int myFSFormat(Disk *d, unsigned int blockSize)
 		}
 	}
 
+	if (diskReadSector(d, inicioMapa, setor) < 0)
+{
+    return -1;
+}
+
+setor[0] |= 0x01;
+
+if (diskWriteSector(d, inicioMapa, setor) < 0)
+{
+    return -1;
+}
+
 	Inode *raiz = inodeCreate(1, d);
 
 	if (!raiz)
@@ -118,6 +130,23 @@ int myFSFormat(Disk *d, unsigned int blockSize)
 	inodeSetFileType(raiz, FILETYPE_DIR);
 	inodeSetFileSize(raiz, 0);
 	inodeSetRefCount(raiz, 1);
+
+	if (inodeAddBlock(raiz, inicioDados) < 0)
+{
+    free(raiz);
+    return -1;
+}
+
+memset(setor, 0, sizeof(setor));
+
+for (unsigned int s = 0; s < setoresPorBloco; s++)
+{
+    if (diskWriteSector(d, inicioDados + s, setor) < 0)
+    {
+        free(raiz);
+        return -1;
+    }
+}
 
 	int resultado = inodeSave(raiz);
 
