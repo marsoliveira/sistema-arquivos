@@ -78,6 +78,43 @@ static int myFSAllocBlock(unsigned int *endereco)
 }
 
 
+static int myFSGetName(const char *path, char *nome)
+{
+    if (path == NULL || nome == NULL || path[0] == '\0')
+        return -1;
+
+    const char *inicio = strrchr(path, '/');
+
+    if (inicio != NULL)
+        inicio++;
+    else
+        inicio = path;
+
+    if (inicio[0] == '\0')
+        return -1;
+
+    unsigned int tamanho = strlen(inicio);
+
+    if (tamanho > MAX_FILENAME_LENGTH ||
+        strcmp(inicio, ".") == 0 ||
+        strcmp(inicio, "..") == 0)
+        return -1;
+
+    strcpy(nome, inicio);
+    return 0;
+}
+
+static int myFSGetFreeFD(void)
+{
+    for (int i = 0; i < MAX_FDS; i++)
+    {
+        if (!tabelaFD[i].emUso)
+            return i + 1;
+    }
+
+    return -1;
+}
+
 // Funcao para verificacao se o sistema de arquivos está ocioso, ou seja,
 // se nao ha quisquer descritores de arquivos em uso atualmente. Retorna
 // um positivo se ocioso ou, caso contrario, 0.
@@ -470,7 +507,70 @@ int myFSOpen(Disk *d, const char *path)
 //do próximo byte apos o ultimo lido. Retorna o numero de bytes
 //efetivamente lidos em caso de sucesso ou -1, caso contrario.
 int myFSRead (int fd, char *buf, unsigned int nbytes) {
-	return -1;
+	  if (fd < 1 || fd > MAX_FDS || buf == NULL)
+        return -1;
+
+    MyFSDescritor *descritor = &tabelaFD[fd - 1];
+
+    if (!descritor->emUso || descritor->tipo != FILETYPE_REGULAR)
+        return -1;
+
+    Inode *arquivo = inodeLoad(descritor->numeroInode, discoMontado);
+
+    if (arquivo == NULL)
+        return -1;
+
+    unsigned int tamanho = inodeGetFileSize(arquivo);
+    unsigned int cursor = descritor->cursor;
+
+    if (cursor >= tamanho || nbytes == 0)
+    {
+        free(arquivo);
+        return 0;
+    }
+
+    unsigned int restantes = tamanho - cursor;
+    unsigned int quantidade = nbytes < restantes ? nbytes : restantes;
+    unsigned int lidos = 0;
+
+    while (lidos < quantidade)
+    {
+        unsigned int posicao = cursor + lidos;
+        unsigned int numeroBloco = posicao / tamanhoBloco;
+        unsigned int deslocamento = posicao % tamanhoBloco;
+
+        unsigned int endereco = inodeGetBlockAddr(arquivo, numeroBloco);
+
+        if (endereco == 0)
+        {
+            free(arquivo);
+            return -1;
+        }
+
+        unsigned int setorBloco = deslocamento / DISK_SECTORDATASIZE;
+        unsigned int offsetSetor = deslocamento % DISK_SECTORDATASIZE;
+
+        unsigned char setor[DISK_SECTORDATASIZE];
+
+        if (diskReadSector(discoMontado, endereco + setorBloco, setor) < 0)
+        {
+            free(arquivo);
+            return -1;
+        }
+
+        unsigned int copia = DISK_SECTORDATASIZE - offsetSetor;
+
+        if (copia > quantidade - lidos)
+            copia = quantidade - lidos;
+
+        memcpy(buf + lidos, setor + offsetSetor, copia);
+        lidos += copia;
+    }
+
+    descritor->cursor += lidos;
+
+    free(arquivo);
+    return lidos;
 }
 
 //Funcao para a escrita de um arquivo, a partir de um descritor de arquivo
@@ -480,7 +580,69 @@ int myFSRead (int fd, char *buf, unsigned int nbytes) {
 //proximo byte apos o ultimo escrito. Retorna o numero de bytes
 //efetivamente escritos em caso de sucesso ou -1, caso contrario
 int myFSWrite (int fd, const char *buf, unsigned int nbytes) {
-	return -1;
+	  if (fd < 1 || fd > MAX_FDS || buf == NULL)
+        return -1;
+
+    MyFSDescritor *descritor = &tabelaFD[fd - 1];
+
+    if (!descritor->emUso || descritor->tipo != FILETYPE_REGULAR)
+        return -1;
+
+    Inode *arquivo = inodeLoad(descritor->numeroInode, discoMontado);
+
+    if (arquivo == NULL)
+        return -1;
+
+    unsigned int cursor = descritor->cursor;
+    unsigned int escritos = 0;
+
+    while (escritos < nbytes)
+    {
+        unsigned int posicao = cursor + escritos;
+        unsigned int numeroBloco = posicao / tamanhoBloco;
+        unsigned int deslocamento = posicao % tamanhoBloco;
+
+        unsigned int endereco = inodeGetBlockAddr(arquivo, numeroBloco);
+
+        if (endereco == 0)
+        {
+            if (myFSAllocBlock(&endereco) < 0 ||
+                inodeAddBlock(arquivo, endereco) < 0)
+            {
+                break;
+            }
+        }
+
+        unsigned int setorBloco = deslocamento / DISK_SECTORDATASIZE;
+        unsigned int offsetSetor = deslocamento % DISK_SECTORDATASIZE;
+
+        unsigned char setor[DISK_SECTORDATASIZE];
+
+        if (diskReadSector(discoMontado, endereco + setorBloco, setor) < 0)
+            break;
+
+        unsigned int copia = DISK_SECTORDATASIZE - offsetSetor;
+
+        if (copia > nbytes - escritos)
+            copia = nbytes - escritos;
+
+        memcpy(setor + offsetSetor, buf + escritos, copia);
+
+        if (diskWriteSector(discoMontado, endereco + setorBloco, setor) < 0)
+            break;
+
+        escritos += copia;
+    }
+
+    descritor->cursor += escritos;
+
+    if (descritor->cursor > inodeGetFileSize(arquivo))
+        inodeSetFileSize(arquivo, descritor->cursor);
+
+    inodeSave(arquivo);
+    free(arquivo);
+
+    return escritos;
 }
 
 //Funcao para fechar um arquivo, a partir de um descritor de arquivo
@@ -505,7 +667,25 @@ int myFSClose (int fd) {
 //criando o diretorio se nao existir. Retorna um descritor de arquivo,
 //em caso de sucesso. Retorna -1, caso contrario.
 int myFSOpenDir (Disk *d, const char *path) {
-	return -1;
+	 if (d == NULL || d != discoMontado || path == NULL)
+        return -1;
+
+    if (strcmp(path, "/") != 0)
+        return -1;
+
+    int fd = myFSGetFreeFD();
+
+    if (fd < 0)
+        return -1;
+
+    tabelaFD[fd - 1].emUso = 1;
+    tabelaFD[fd - 1].tipo = FILETYPE_DIR;
+    tabelaFD[fd - 1].numeroInode = 1;
+    tabelaFD[fd - 1].cursor = 0;
+
+    descritoresAbertos++;
+
+    return fd;
 }
 
 //Funcao para a leitura de um diretorio, identificado por um descritor
@@ -516,7 +696,53 @@ int myFSOpenDir (Disk *d, const char *path) {
 //Retorna 1 se uma entrada foi lida, 0 se fim de diretorio ou -1 caso
 //mal sucedido
 int myFSReadDir (int fd, char *filename, unsigned int *inumber) {
-	return -1;
+	  if (fd < 1 || fd > MAX_FDS || filename == NULL || inumber == NULL)
+        return -1;
+
+    MyFSDescritor *descritor = &tabelaFD[fd - 1];
+
+    if (!descritor->emUso || descritor->tipo != FILETYPE_DIR)
+        return -1;
+
+    Inode *diretorio = inodeLoad(descritor->numeroInode, discoMontado);
+
+    if (diretorio == NULL)
+        return -1;
+
+    unsigned int total = inodeGetFileSize(diretorio) / 260;
+
+    if (descritor->cursor >= total)
+    {
+        free(diretorio);
+        return 0;
+    }
+
+    unsigned int endereco = inodeGetBlockAddr(diretorio, descritor->cursor);
+
+    unsigned char setor[DISK_SECTORDATASIZE];
+
+    if (endereco == 0 || diskReadSector(discoMontado, endereco, setor) < 0)
+    {
+        free(diretorio);
+        return -1;
+    }
+
+    char2ul(&setor[0], inumber);
+
+	if (*inumber == 0) {
+    descritor->cursor++;
+    free(diretorio);
+    return myFSReadDir(fd, filename, inumber);
+}
+
+    memcpy(filename, &setor[4], MAX_FILENAME_LENGTH + 1);
+    filename[MAX_FILENAME_LENGTH] = '\0';
+
+    descritor->cursor++;
+
+    free(diretorio);
+
+    return 1;
 }
 
 //Funcao para adicionar uma entrada a um diretorio, identificado por um
@@ -524,7 +750,96 @@ int myFSReadDir (int fd, char *filename, unsigned int *inumber) {
 //por filename e apontara' para o numero de i-node indicado por inumber.
 //Retorna 0 caso bem sucedido, ou -1 caso contrario.
 int myFSLink (int fd, const char *filename, unsigned int inumber) {
-	return -1;
+	 if (fd < 1 || fd > MAX_FDS || filename == NULL ||
+        filename[0] == '\0' || strchr(filename, '/') != NULL ||
+        strlen(filename) > MAX_FILENAME_LENGTH ||
+        inumber == 0 || inumber > myfsNumInodes)
+        return -1;
+
+    MyFSDescritor *descritor = &tabelaFD[fd - 1];
+
+    if (!descritor->emUso || descritor->tipo != FILETYPE_DIR ||
+        discoMontado == NULL)
+        return -1;
+
+    Inode *alvo = inodeLoad(inumber, discoMontado);
+    if (alvo == NULL)
+        return -1;
+
+    Inode *raiz = inodeLoad(1, discoMontado);
+    if (raiz == NULL) {
+        free(alvo);
+        return -1;
+    }
+
+    unsigned int total = inodeGetFileSize(raiz) / 260;
+    unsigned char setor[DISK_SECTORDATASIZE];
+
+    /* Verifica se o nome já existe. */
+    for (unsigned int i = 0; i < total; i++) {
+        unsigned int endereco = inodeGetBlockAddr(raiz, i);
+
+        if (endereco == 0 ||
+            diskReadSector(discoMontado, endereco, setor) < 0) {
+            free(raiz);
+            free(alvo);
+            return -1;
+        }
+
+        unsigned int inodeAtual;
+        char2ul(&setor[0], &inodeAtual);
+
+        if (inodeAtual != 0 &&
+            strcmp((char *)&setor[4], filename) == 0) {
+            free(raiz);
+            free(alvo);
+            return -1;
+        }
+    }
+
+    unsigned int endereco;
+
+    if (total == 0) {
+        endereco = inodeGetBlockAddr(raiz, 0);
+    } else {
+        if (myFSAllocBlock(&endereco) < 0 ||
+            inodeAddBlock(raiz, endereco) < 0) {
+            free(raiz);
+            free(alvo);
+            return -1;
+        }
+    }
+
+    if (endereco == 0) {
+        free(raiz);
+        free(alvo);
+        return -1;
+    }
+
+    memset(setor, 0, sizeof(setor));
+    ul2char(inumber, (char *)&setor[0]);
+    strcpy((char *)&setor[4], filename);
+
+    if (diskWriteSector(discoMontado, endereco, setor) < 0) {
+        free(raiz);
+        free(alvo);
+        return -1;
+    }
+
+    inodeSetFileSize(raiz, (total + 1) * 260);
+    if (inodeSave(raiz) < 0) {
+        free(raiz);
+        free(alvo);
+        return -1;
+    }
+
+    inodeSetRefCount(alvo, inodeGetRefCount(alvo) + 1);
+    int resultado = inodeSave(alvo);
+
+    free(raiz);
+    free(alvo);
+
+    return resultado < 0 ? -1 : 0;
 }
 
 //Funcao para remover uma entrada existente em um diretorio, 
@@ -532,13 +847,85 @@ int myFSLink (int fd, const char *filename, unsigned int inumber) {
 //identificada pelo nome indicado em filename. Retorna 0 caso bem
 //sucedido, ou -1 caso contrario.
 int myFSUnlink (int fd, const char *filename) {
-	return -1;
+	  if (fd < 1 || fd > MAX_FDS || filename == NULL ||
+        filename[0] == '\0' || strchr(filename, '/') != NULL)
+        return -1;
+
+    MyFSDescritor *descritor = &tabelaFD[fd - 1];
+
+    if (!descritor->emUso || descritor->tipo != FILETYPE_DIR ||
+        discoMontado == NULL)
+        return -1;
+
+    Inode *raiz = inodeLoad(1, discoMontado);
+    if (raiz == NULL)
+        return -1;
+
+    unsigned int total = inodeGetFileSize(raiz) / 260;
+    unsigned char setor[DISK_SECTORDATASIZE];
+
+    for (unsigned int i = 0; i < total; i++) {
+        unsigned int endereco = inodeGetBlockAddr(raiz, i);
+
+        if (endereco == 0 ||
+            diskReadSector(discoMontado, endereco, setor) < 0) {
+            free(raiz);
+            return -1;
+        }
+
+        unsigned int inumber;
+        char2ul(&setor[0], &inumber);
+
+        if (inumber != 0 &&
+            strcmp((char *)&setor[4], filename) == 0) {
+
+            Inode *alvo = inodeLoad(inumber, discoMontado);
+            if (alvo == NULL) {
+                free(raiz);
+                return -1;
+            }
+
+            /* Marca a entrada como livre, sem alterar os outros blocos. */
+            memset(setor, 0, 260);
+
+            if (diskWriteSector(discoMontado, endereco, setor) < 0) {
+                free(alvo);
+                free(raiz);
+                return -1;
+            }
+
+            unsigned int referencias = inodeGetRefCount(alvo);
+            if (referencias > 0)
+                inodeSetRefCount(alvo, referencias - 1);
+
+            int resultado = inodeSave(alvo);
+
+            free(alvo);
+            free(raiz);
+
+            return resultado < 0 ? -1 : 0;
+        }
+    }
+
+    free(raiz);
+    return -1;
 }
 
 //Funcao para fechar um diretorio, identificado por um descritor de
 //arquivo existente. Retorna 0 caso bem sucedido, ou -1 caso contrario.	
 int myFSCloseDir (int fd) {
-	return -1;
+	 if (fd < 1 || fd > MAX_FDS)
+        return -1;
+
+    MyFSDescritor *descritor = &tabelaFD[fd - 1];
+
+    if (!descritor->emUso || descritor->tipo != FILETYPE_DIR)
+        return -1;
+
+    descritor->emUso = 0;
+    descritoresAbertos--;
+
+    return 0;
 }
 
 //Funcao para instalar seu sistema de arquivos no S.O., registrando-o junto
